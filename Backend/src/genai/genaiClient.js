@@ -116,7 +116,45 @@ async function embedTextsWithOllama({ texts }) {
     return results
 }
 
+/**
+ * Generate structured JSON from multimodal contents (e.g. PDF bytes + text prompt).
+ * Uses the same retry & schema-enforcement logic as generateJson, but accepts
+ * a raw `contents` array that can include inlineData parts.
+ */
+async function generateJsonWithContents({ model, contents, zodSchema }) {
+    const ai = createGenAIClient()
+    const jsonSchema = zodToJsonSchema(zodSchema)
+
+    let attempt = 0
+    let lastErr = null
+
+    while (attempt <= genAIConfig.maxRetries) {
+        try {
+            const response = await ai.models.generateContent({
+                model,
+                contents,
+                config: {
+                    responseMimeType: "application/json",
+                    responseSchema: jsonSchema,
+                },
+            })
+
+            const text = response && response.text ? response.text : ""
+            return JSON.parse(text)
+        } catch (err) {
+            lastErr = err
+            attempt += 1
+            if (attempt > genAIConfig.maxRetries) break
+            await sleep(300 * Math.pow(2, attempt - 1))
+        }
+    }
+
+    const message = lastErr && lastErr.message ? lastErr.message : String(lastErr)
+    throw new Error(`GenAI multimodal JSON generation failed after retries: ${message}`)
+}
+
 module.exports = {
     generateJson,
+    generateJsonWithContents,
     embedTexts,
 }
